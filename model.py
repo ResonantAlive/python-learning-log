@@ -1,0 +1,23 @@
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+import config as cfg
+
+#this is config, which include the hyperparameter, that can be changed
+"""
+class GPTConfig:
+    vocab_size: int = 6400
+    max_seq_len: int = 2048
+    n_layer: int = 6
+    n_head: int = 6
+    d_model: int = 768
+    dropout: float = 0.1
+"""
+
+class MLP(nn.Module):
+    def __init__(self, cfg):
+        super().__init__()
+        self.linear1 = nn.Linear(cfg.d_model, cfg.d_model * 4)
+        self.act = nn.GELU()
+        self.linear2 = nn.Linear(cfg.d_model * 4, cfg.d_model)
+        self.dropout = nn.Dropout(cfg.dropout)
