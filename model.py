@@ -28,3 +28,14 @@ class MLP(nn.Module):
         x = self.dropout(x)
         return x
 
+class CausalSelfAttention(nn.Module):
+    def __init__(self, cfg):
+        super().__init__()
+        assert cfg.d_model % cfg.n_head == 0
+        self.n_head = cfg.n_head
+        self.d_model = cfg.d_model
+        self.d_k = cfg.d_model // cfg.n_head
+        # W^Q、W^K、W^V 合并成一个线性层
+        self.qkv_projection = nn.Linear(cfg.d_model, 3 * cfg.d_model)
+        # W^O
+        self.out_projection = nn.Linear(cfg.d_model, cfg.d_model)
