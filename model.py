@@ -21,3 +21,10 @@ class MLP(nn.Module):
         self.act = nn.GELU()
         self.linear2 = nn.Linear(cfg.d_model * 4, cfg.d_model)
         self.dropout = nn.Dropout(cfg.dropout)
+
+    def forward(self, x):
+        x = self.act(self.linear1(x))
+        x = self.linear2(x)
+        x = self.dropout(x)
+        return x
+
