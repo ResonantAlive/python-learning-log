@@ -39,3 +39,13 @@ class CausalSelfAttention(nn.Module):
         self.qkv_projection = nn.Linear(cfg.d_model, 3 * cfg.d_model)
         # W^O
         self.out_projection = nn.Linear(cfg.d_model, cfg.d_model)
+        self.register_buffer('mask', torch.ones(cfg.d_model))
+        self.dropout = nn.Dropout(cfg.dropout)
+
+    def forward(self, x):
+        B , T , C = x.shape
+        hd = C // self.n_head
+        q, k, v = self.(x).split(____, dim=2)  # 3 个 (B, T, C)
+        q = q.view(B, T, self.n_head, hd).transpose(1, 2)  # (B, nh, T, hd)
+        k = k.view(B, T, self.n_head, hd).transpose(1, 2)
+        v = v.view(B, T, self.n_head, hd).transpose(1, 2)
