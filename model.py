@@ -40,24 +40,44 @@ class CausalSelfAttention(nn.Module):
         # W^O
         self.out_projection = nn.Linear(cfg.d_model, cfg.d_model)  # 将合并后的各头映射回模型维度
         # 注册下三角因果掩码为缓冲区；对角线及之前可见，未来位置不可见
-        self.register_buffer('mask', torch.tril(torch.ones(cfg.max_seq_len, cfg.max_seq_len)).view(1, 1, cfg.max_seq_len, cfg.max_seq_len))  # 下三角为可见位置；buffer 随模型移动但不参与优化
-        self.dropout = nn.Dropout(cfg.dropout)  # 注意力权重和输出共用 Dropout 概率
+        """
+        #原版，未优化占用
+        self.register_buffer(
+            'mask',
+            torch.tril(     #torch.tril can return the lower triangular part of the matrix (2-D tensor) or batch of matrices input, the other elements of the result tensor out are set to 0.
+                torch.ones(cfg.max_seq_len, cfg.max_seq_len) # torch.ones can creat a matrix which full of one.
+            ).view(1, 1, cfg.max_seq_len, cfg.max_seq_len)
+        )
+        self.dropout = nn.Dropout(cfg.dropout)  # 注意力权重和输出共用 Dropout 概率        
+        """
+        self.register_buffer(
+            "mask",
+            torch.ones(
+                cfg.max_seq_len,
+                cfg.max_seq_len,
+                dtype=torch.bool    #这里使用torch.bool，只存False和True，相比FP32占用减少75%
+            ).tril().view(1, 1, cfg.max_seq_len, cfg.max_seq_len),
+            persistent=False
+        )
 
     def forward(self, x):
-        B , T , C = x.shape  # B: 批次大小，T: 序列长度，C: 通道数
-        hd = C // self.n_head  # 每个注意力头的维度
-        q, k, v = self.qkv_projection(x).split(self.d_model, dim=2)  # 3 个 (B, T, C)；在通道维按 d_model 拆出 Q、K、V
-        q = q.view(B, T, self.n_head, hd).transpose(1, 2)  # (B, nh, T, hd)；拆头后将头轴移到序列轴前
-        k = k.view(B, T, self.n_head, hd).transpose(1, 2)  # K 调整为 (B, n_head, T, hd)
-        v = v.view(B, T, self.n_head, hd).transpose(1, 2)  # V 调整为 (B, n_head, T, hd)
-        att = (q @ k.transpose(-2, -1)) / (hd ** 0.5)  # Q 与 K 点积并除以 sqrt(hd)，得到 (B, n_head, T, T)
-        att = att.masked_fill(self.mask[:, :, :T, :T] == 0, float('-inf'))  # 截取当前长度的掩码；未来位置置为 -inf
-        att = F.softmax(att, dim=-1)  # 沿键的序列维归一化；被遮挡位置的概率为 0
-        att = self.dropout(att)  # 训练时随机丢弃部分注意力权重
-        y = att @ v  # 用注意力权重对 V 加权求和
-        y = y.transpose(1, 2).contiguous().view(B, T, C)  # 合并多头，恢复 (B, T, C)
-        y = self.dropout(self.out_projection(y))  # 输出投影后应用 Dropout
-        return y  # 返回注意力结果
+        B, T, C = x.shape
+        q, k, v = self.qkv_projection(x).split(
+            self.d_model, dim=-1
+        )
+        q = q.view(B, T, self.n_head, self.d_k).transpose(1, 2)
+        k = k.view(B, T, self.n_head, self.d_k).transpose(1, 2)
+        v = v.view(B, T, self.n_head, self.d_k).transpose(1, 2)
+        y = F.scaled_dot_product_attention( #使用PyTorch 内置的高效注意力，后期可以兼容flashattention
+            q,
+            k,
+            v,
+            is_causal=True,
+            dropout_p=self.dropout.p if self.training else 0.0
+        )
+        y = y.transpose(1, 2).contiguous().view(B, T, C)
+        y = self.dropout(self.out_projection(y))
+        return y
 
 
 class TransformerBlock(nn.Module):
@@ -69,9 +89,20 @@ class TransformerBlock(nn.Module):
         self.mlp = MLP(cfg)  # 前馈网络子层
 
     def forward(self, x):
-        x = x + self.attention(self.ln1(x))  # Pre-LN 后做注意力并加残差
-        x = x + self.mlp(self.ln2(x))  # Pre-LN 后做前馈变换并加残差
-        return x  # 返回块的输出
+        """
+        这里的 ”x + n“即为Residual Connection(残差连接)，残差连接使神经网络不必完全重新生成输入，而是可以学习如何在原始输入的基础上进行调整。
+        它的主要作用是：
+            - 保留原始信息。
+            - 改善梯度传播。
+            - 让深层神经网络更容易训练。
+        """
+        normalized_x = self.ln1(x)  # 归一化
+        attention_output = self.attention(normalized_x)
+        x = x + attention_output
+        normalized_x = self.ln2(x) #第二次归一化
+        mlp_output = self.mlp(normalized_x)
+        x = x + mlp_output
+        return x
 
 
 class GPT(nn.Module):
