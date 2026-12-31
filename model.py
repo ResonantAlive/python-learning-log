@@ -70,7 +70,6 @@ class CausalSelfAttention(nn.Module):
 
     def forward(self, x):
         B, T, C = x.shape
-        print("BTC's shape:",x.shape)
         q, k, v = self.qkv_projection(x).split(self.d_model, dim=-1)
         q = q.view(B, T, self.n_head, self.d_k).transpose(1, 2)
         k = k.view(B, T, self.n_head, self.d_k).transpose(1, 2)

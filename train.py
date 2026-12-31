@@ -17,9 +17,12 @@ def get_batch(data, batch, seq_len=4):
 
 if __name__ == "__main__":
     data_loader = get_batch([10, 11, 12, 13, 14, 15],2,seq_len=4)
-    x,y = next(data_loader)
-    print(x,y)
+    x, y = next(data_loader)
     gpt = model.GPT(config.GPTConfig())
-    loss,logits = gpt.forward(x,y)
-    print("loss is:",loss)
-    print("logits is:", logits)
+    optimizer = optim.Adam(gpt.parameters(), lr = 1e-3)
+    for i in range(100):
+        optimizer.zero_grad()
+        logits, loss = gpt.forward(x, y)
+        print("loss is:", loss)
+        loss.backward()
+        optimizer.step()
