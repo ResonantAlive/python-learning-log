@@ -2,6 +2,20 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F  # 使用交叉熵等函数式接口
 import config as cfg
+from config import GPTConfig
+
+
+"""
+attention!
+if you want to use config, when you are instantiating anything which needs config, you have to use 
+
+r = CausalSelfAttention(config)
+
+"""
+
+
+
+config = GPTConfig()
 
 #this is config, which include the hyperparameter, that can be changed
 """
@@ -50,21 +64,14 @@ class CausalSelfAttention(nn.Module):
         )
         self.dropout = nn.Dropout(cfg.dropout)  # 注意力权重和输出共用 Dropout 概率        
         """
-        self.register_buffer(
-            "mask",
-            torch.ones(
-                cfg.max_seq_len,
-                cfg.max_seq_len,
-                dtype=torch.bool    #这里使用torch.bool，只存False和True，相比FP32占用减少75%
-            ).tril().view(1, 1, cfg.max_seq_len, cfg.max_seq_len),
-            persistent=False
-        )
+
+        self.dropout = nn.Dropout(cfg.dropout)
+
 
     def forward(self, x):
         B, T, C = x.shape
-        q, k, v = self.qkv_projection(x).split(
-            self.d_model, dim=-1
-        )
+        print("BTC's shape:",x.shape)
+        q, k, v = self.qkv_projection(x).split(self.d_model, dim=-1)
         q = q.view(B, T, self.n_head, self.d_k).transpose(1, 2)
         k = k.view(B, T, self.n_head, self.d_k).transpose(1, 2)
         v = v.view(B, T, self.n_head, self.d_k).transpose(1, 2)
@@ -109,18 +116,23 @@ class GPT(nn.Module):
     def __init__(self, cfg):
         super().__init__()
         self.cfg = cfg  # 保存配置
+        self.layers = cfg.n_layer
         self.token_embedding = nn.Embedding(cfg.vocab_size, cfg.d_model)  # 将 token ID 映射到向量
         self.position_embedding = nn.Embedding(cfg.max_seq_len, cfg.d_model)  # 可学习的位置向量
         self.dropout = nn.Dropout(cfg.dropout)  # 嵌入相加后的 Dropout
-        self.blocks = nn.ModuleList([TransformerBlock(cfg) for _ in range(cfg.n_layer)])  # 堆叠 n_layer 个 Transformer 块
+        blocks = [] #原为列表推导式，比较难懂，更改为如下展开式。
+        for i in range(self.layers):
+            block = TransformerBlock(cfg) #实例化单个block
+            blocks.append(block) #堆叠block,把当前块加入列表
+        self.blocks = nn.ModuleList(blocks)
         self.ln_f = nn.LayerNorm(cfg.d_model)  # 最后一层归一化
         self.lm_head = nn.Linear(cfg.d_model, cfg.vocab_size, bias=False)  # 将隐藏状态映射为各 token 的 logits
 
     def forward(self, idx, targets=None):
-        _, T = idx.shape  # idx 形状为 (B, T)，取序列长度
-        assert T <= self.cfg.max_seq_len  # 序列不能超过配置的最大长度
-        pos = torch.arange(T, device=idx.device)  # 在输入设备上生成位置索引 0 到 T-1
-        x = self.token_embedding(idx) + self.position_embedding(pos)  # token 嵌入与位置嵌入相加
+        B, T = idx.shape  # idx 形状为 (B, T)，取序列长度
+        assert T <= self.cfg.max_seq_len , "Now length of sequence is more than max_seq_len "  # 序列不能超过配置的最大长度
+        position_encoding = torch.arange(T, device=idx.device)  # 在输入设备上生成位置索引 0 到 T-1
+        x = self.token_embedding(idx) + self.position_embedding(position_encoding)  # token 嵌入与位置嵌入相加，tokenizer后输出的tokenid变为该token向量，该向量加上position向量得出变换后的x（即为输入）
         x = self.dropout(x)  # 对输入嵌入应用 Dropout
         for block in self.blocks:  # 依次通过各个 Transformer 块
             x = block(x)  # 更新隐藏状态
@@ -130,3 +142,4 @@ class GPT(nn.Module):
         if targets is not None:  # 提供目标时计算交叉熵
             loss = F.cross_entropy(logits.reshape(-1, logits.size(-1)), targets.reshape(-1))  # 展平批次和序列维度以逐 token 计算损失
         return logits, loss  # 返回预测分数和可选损失
+
